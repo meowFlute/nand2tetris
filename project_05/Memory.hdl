@@ -1,0 +1,52 @@
+// This file is part of www.nand2tetris.org
+// and the book "The Elements of Computing Systems"
+// by Nisan and Schocken, MIT Press.
+// File name: Memory.hdl
+/**
+ * Complete address space of the computer’s data memory,
+ * including RAM, screen memory map, and keyboard memory map.
+ * Outputs the value of the memory location specified by address.
+ * If (load==1), the in value is loaded into the memory location specified by address.
+ * Addressing space rules:
+ * Only the lower 16K+8K+1 words of the memory are used:
+ * Access to address 0 to 16383 (0x0000 to 0x3FFF) results in accessing the RAM;
+ * Access to address 16384 to 24575 (0x4000 to 0x5FFF) results in accessing 
+ * the Screen memory map;
+ * Access to address 24576 (0x6000) results in accessing the Keyboard memory map.
+ * Access to any address > 24576 (0x6000) results in the output zero.
+ */ 
+
+CHIP Memory {
+    IN in[16], load, address[15];
+    OUT out[16];
+
+    PARTS:
+    // we want this RAM16K to be 0x0000 to 0x3FFF, which is the LSB 14 bits,
+    // so we say: 
+    //  - IF address[15] = 0 THEN RAM16K is selected,
+    //  - IF address[15] = 1 AND address[14] = 0 THEN Sceen is selected
+    //  - IF address[15] = 1 AND address[14] = 1 THEN Keyboard is selected
+    // so really we're looking at 4way muxing and 2way demuxing of load
+    
+    // if address[15] = 0, route load to ram16k, else it MIGHT be going to Screen pending
+    // address[14] being 0
+    DMux(in=load , sel=address[14] , a=ram16kload , b=otherload );
+    // is address[14] 0?
+    Not(in=address[13] , out=notaddress14 );
+    // if so, then ya let's route it, if not don't
+    And(a=notaddress14 , b=otherload , out=screenload );
+
+    // let these each calculate their own outputs then we'll mux them
+    RAM16K(in=in , load=ram16kload , address=address[0..13] , out=ram16kout );
+    Screen(in=in , load=screenload , address=address[0..12] , out=screenout );
+    Keyboard(out=keyboardout );
+
+    // 2-bit input is address's 14th and 15th bit
+    /* truth table of  * 4-way 16-bit multiplexor:
+     * out = a if sel == 00 if the first bit is zero we output RAM16K's output
+     *       b if sel == 01 if the first bit is zero we output RAM16K's output
+     *       c if sel == 10 this combination is Screen
+     *       d if sel == 11 this combination is keyboard
+     */
+    Mux4Way16(a=ram16kout , b=ram16kout , c=screenout , d=keyboardout , sel=address[13..14] , out=out );
+}

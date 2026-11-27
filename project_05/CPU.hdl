@@ -1,0 +1,82 @@
+// This file is part of www.nand2tetris.org
+// and the book "The Elements of Computing Systems"
+// by Nisan and Schocken, MIT Press.
+// File name: CPU.hdl
+/**
+ * The Hack Central Processing unit (CPU).
+ * Parses the binary code in the instruction input and executes it according to the
+ * Hack machine language specification. In the case of a C-instruction, computes the
+ * function specified by the instruction. If the instruction specifies to read a memory
+ * value, the inM input is expected to contain this value. If the instruction specifies
+ * to write a value to the memory, sets the outM output to this value, sets the addressM
+ * output to the target address, and asserts the writeM output (when writeM == 0, any
+ * value may appear in outM).
+ * If the reset input is 0, computes the address of the next instruction and sets the
+ * pc output to that value. If the reset input is 1, sets pc to 0.
+ * Note: The outM and writeM outputs are combinational: they are affected by the
+ * instruction's execution during the current cycle. The addressM and pc outputs are
+ * clocked: although they are affected by the instruction's execution, they commit to
+ * their new values only in the next cycle.
+ */
+CHIP CPU {
+
+    IN  inM[16],         // M value input  (M = contents of RAM[A])
+        instruction[16], // Instruction for execution
+        reset;           // Signals whether to re-start the current
+                         // program (reset==1) or continue executing
+                         // the current program (reset==0).
+
+    OUT outM[16],        // M value output
+        writeM,          // Write to M? 
+        addressM[15],    // Address in data memory (of M)
+        pc[15];          // address of next instruction
+
+    PARTS:
+    // ---- Instruction decode ----
+    // instruction[15]   : 0 = A-instruction, 1 = C-instruction
+    // instruction[12]   : a bit (0 = ALU uses A, 1 = ALU uses M)
+    // instruction[11..6]: zx nx zy ny f no
+    // instruction[5..3] : d1 (A), d2 (D), d3 (M)
+    // instruction[2..0] : j1 (<0), j2 (=0), j3 (>0)
+
+    // A register input: A-instruction -> the instruction itself,
+    // C-instruction -> ALU output (when d1 is set)
+    Mux16(a=instruction, b=aluOut, sel=instruction[15], out=regAin);
+
+    // Load A for any A-instruction, or for a C-instruction with d1 set
+    Not(in=instruction[15], out=isAinstr);
+    Or(a=isAinstr, b=instruction[5], out=loadA);
+    ARegister(in=regAin, load=loadA, out=aOut);
+    // (If your IDE lacks ARegister/DRegister, use Register instead)
+
+    // ALU y input: A or M, chosen by the a bit
+    Mux16(a=aOut, b=inM, sel=instruction[12], out=aOrM);
+
+    // D register: only loads on a C-instruction with d2 set
+    And(a=instruction[15], b=instruction[4], out=loadD);
+    DRegister(in=aluOut, load=loadD, out=dOut);
+
+    ALU(x=dOut, y=aOrM,
+        zx=instruction[11], nx=instruction[10],
+        zy=instruction[9],  ny=instruction[8],
+        f=instruction[7],   no=instruction[6],
+        out=aluOut, zr=zr, ng=ng);
+
+    // ---- Outputs to memory ----
+    Or16(a=aluOut, b=false, out=outM);             // outM = aluOut
+    Or16(a=aOut,   b=false, out[0..14]=addressM);  // addressM = low 15 bits of A
+    And(a=instruction[15], b=instruction[3], out=writeM);
+
+    // ---- Jump logic ----
+    Or(a=zr, b=ng, out=zrOrNg);
+    Not(in=zrOrNg, out=pos);                       // out > 0
+    And(a=instruction[2], b=ng,  out=jlt);
+    And(a=instruction[1], b=zr,  out=jeq);
+    And(a=instruction[0], b=pos, out=jgt);
+    Or(a=jlt, b=jeq, out=jle);
+    Or(a=jle, b=jgt, out=jumpCond);
+    And(a=instruction[15], b=jumpCond, out=jump);  // only C-instructions jump
+
+    // ---- Program counter ----
+    PC(in=aOut, load=jump, inc=true, reset=reset, out[0..14]=pc);
+}
